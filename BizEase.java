@@ -2,7 +2,6 @@ import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
-import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
@@ -19,19 +18,15 @@ interface CRUDOperations {
 }
 
 class DBConnection {
-    private static final String URL = "jdbc:mysql://localhost:3306/bizease_db";
-    private static final String USER = "root";
-    private static final String PASSWORD = "";
-    private static final String DRIVER = "com.mysql.cj.jdbc.Driver";
-
     public static Connection getConnection() throws SQLException {
         try {
-            DriverManager.getDriver(URL);
-        } catch (SQLException e) {
-            throw new SQLException("Add MySQL Connector/J (" + DRIVER + ") to the classpath.", "08001", e);
-        }
-        try {
-            return DriverManager.getConnection(URL, USER, PASSWORD);
+            Class.forName("com.mysql.cj.jdbc.Driver");
+            Connection con = DriverManager.getConnection(
+                    "jdbc:mysql://localhost:3306/bizease_db",
+                    "root", "");
+            return con;
+        } catch (ClassNotFoundException e) {
+            throw new SQLException("Add MySQL Connector/J to the classpath.", "08001", e);
         } catch (SQLException e) {
             String message = "Could not connect to the database. Check XAMPP and the DBConnection settings.";
             if (e.getErrorCode() == 1049) {
@@ -73,7 +68,16 @@ class Product implements CRUDOperations {
 
     @Override
     public void add() throws SQLException {
-        edit("Add Product");
+        Product product = readForm("Add Product");
+        if (product == null) return;
+
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(
+                     "INSERT INTO products (product_name, cost_price, selling_price, quantity) VALUES (?, ?, ?, ?)")) {
+            product.setFields(ps);
+            ps.executeUpdate();
+        }
+        BizEase.message("Product added.");
     }
 
     @Override
@@ -84,7 +88,20 @@ class Product implements CRUDOperations {
     @Override
     public void update() throws SQLException {
         Integer productId = BizEase.askId("Product ID");
-        if (productId != null) find(productId).edit("Update Product");
+        if (productId == null) return;
+        Product product = find(productId).readForm("Update Product");
+        if (product == null) return;
+
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(
+                     "UPDATE products SET product_name = ?, cost_price = ?, selling_price = ?, quantity = ? WHERE product_id = ?")) {
+            product.setFields(ps);
+            ps.setInt(5, productId);
+            if (ps.executeUpdate() == 0) {
+                throw new IllegalArgumentException("Product ID was not found.");
+            }
+        }
+        BizEase.message("Product updated.");
     }
 
     @Override
@@ -111,12 +128,12 @@ class Product implements CRUDOperations {
     static void showProducts(String title, String sql, Object parameter) throws SQLException {
         String[] columns = {"ID", "Product", "Cost price", "Selling price", "Stock"};
         DefaultTableModel model = new DefaultTableModel(columns, 0);
-        try (Connection connection = DBConnection.getConnection();
-             PreparedStatement statement = connection.prepareStatement(sql)) {
-            if (parameter != null) statement.setObject(1, parameter);
-            try (ResultSet results = statement.executeQuery()) {
-                while (results.next()) {
-                    Product product = fromRow(results);
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(sql)) {
+            if (parameter != null) ps.setObject(1, parameter);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Product product = fromRow(rs);
                     model.addRow(new Object[]{product.id, product.name, product.costPrice, product.sellingPrice, product.quantity});
                 }
             }
@@ -133,57 +150,46 @@ class Product implements CRUDOperations {
     }
 
     static Product find(int id) throws SQLException {
-        try (Connection connection = DBConnection.getConnection()) {
-            return find(connection, id, false);
+        try (Connection con = DBConnection.getConnection()) {
+            return find(con, id, false);
         }
     }
 
-    static Product find(Connection connection, int id, boolean lockRow) throws SQLException {
+    static Product find(Connection con, int id, boolean lockRow) throws SQLException {
         String sql = "SELECT * FROM products WHERE product_id = ?";
         if (lockRow) sql += " FOR UPDATE";
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setInt(1, id);
-            try (ResultSet results = statement.executeQuery()) {
-                if (results.next()) return fromRow(results);
+        try (PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setInt(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return fromRow(rs);
                 throw new IllegalArgumentException("Product ID was not found.");
             }
         }
     }
 
-    private static Product fromRow(ResultSet row) throws SQLException {
-        return new Product(row.getInt("product_id"), row.getString("product_name"), row.getBigDecimal("cost_price"),
-                row.getBigDecimal("selling_price"), row.getInt("quantity"));
+    private static Product fromRow(ResultSet rs) throws SQLException {
+        return new Product(rs.getInt("product_id"), rs.getString("product_name"), rs.getBigDecimal("cost_price"),
+                rs.getBigDecimal("selling_price"), rs.getInt("quantity"));
     }
 
-    private void edit(String title) throws SQLException {
+    private Product readForm(String title) {
         JTextField nameField = new JTextField(name, 18);
         JTextField costField = new JTextField(costPrice.toPlainString());
         JTextField priceField = new JTextField(sellingPrice.toPlainString());
         JTextField stockField = new JTextField(String.valueOf(quantity));
         if (!BizEase.form(title, "Product name", nameField, "Cost price", costField,
-                "Selling price", priceField, "Stock quantity", stockField)) return;
-        Product product = new Product(id, BizEase.requiredText(nameField.getText(), "Product name", 100),
+                "Selling price", priceField, "Stock quantity", stockField)) return null;
+        return new Product(id, BizEase.requiredText(nameField.getText(), "Product name", 100),
                 BizEase.money(costField.getText(), "Cost price", false),
                 BizEase.money(priceField.getText(), "Selling price", false),
                 BizEase.wholeNumber(stockField.getText(), "Stock quantity", 0));
-        product.save();
     }
 
-    private void save() throws SQLException {
-        boolean newProduct = id == 0;
-        String sql = newProduct
-                ? "INSERT INTO products (product_name, cost_price, selling_price, quantity) VALUES (?, ?, ?, ?)"
-                : "UPDATE products SET product_name = ?, cost_price = ?, selling_price = ?, quantity = ? WHERE product_id = ?";
-        try (Connection connection = DBConnection.getConnection();
-             PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setString(1, name);
-            statement.setBigDecimal(2, costPrice);
-            statement.setBigDecimal(3, sellingPrice);
-            statement.setInt(4, quantity);
-            if (!newProduct) statement.setInt(5, id);
-            if (statement.executeUpdate() == 0) throw new IllegalArgumentException("Product ID was not found.");
-        }
-        BizEase.message(newProduct ? "Product added." : "Product updated.");
+    private void setFields(PreparedStatement ps) throws SQLException {
+        ps.setString(1, name);
+        ps.setBigDecimal(2, costPrice);
+        ps.setBigDecimal(3, sellingPrice);
+        ps.setInt(4, quantity);
     }
 }
 
@@ -231,10 +237,10 @@ class Sale extends Transaction {
     }
 
     private static BigDecimal save(int id, int count) throws SQLException, InsufficientStockException {
-        try (Connection connection = DBConnection.getConnection()) {
-            connection.setAutoCommit(false);
+        try (Connection con = DBConnection.getConnection()) {
+            con.setAutoCommit(false);
             try {
-                Product product = Product.find(connection, id, true);
+                Product product = Product.find(con, id, true);
                 if (count > product.getQuantity()) throw new InsufficientStockException(product.getQuantity());
                 BigDecimal units = BigDecimal.valueOf(count);
                 BigDecimal amount = product.getSellingPrice().multiply(units);
@@ -242,25 +248,26 @@ class Sale extends Transaction {
                 if (amount.compareTo(MAX_TOTAL) > 0 || cost.compareTo(MAX_TOTAL) > 0) {
                     throw new IllegalArgumentException("Sale total or cost is too large. Enter a smaller quantity.");
                 }
-                String insert = "INSERT INTO sales (product_id, quantity, total_amount, total_cost) VALUES (?, ?, ?, ?)";
-                String deduct = "UPDATE products SET quantity = ? WHERE product_id = ?";
                 product.setQuantity(product.getQuantity() - count);
-                try (PreparedStatement sale = connection.prepareStatement(insert);
-                     PreparedStatement stock = connection.prepareStatement(deduct)) {
-                    sale.setInt(1, id);
-                    sale.setInt(2, count);
-                    sale.setBigDecimal(3, amount);
-                    sale.setBigDecimal(4, cost);
-                    sale.executeUpdate();
-                    stock.setInt(1, product.getQuantity());
-                    stock.setInt(2, id);
-                    if (stock.executeUpdate() != 1) throw new SQLException("Could not update product stock.");
+                try (PreparedStatement insertSale = con.prepareStatement(
+                             "INSERT INTO sales (product_id, quantity, total_amount, total_cost) VALUES (?, ?, ?, ?)");
+                     PreparedStatement updateStock = con.prepareStatement(
+                             "UPDATE products SET quantity = ? WHERE product_id = ?")) {
+                    insertSale.setInt(1, id);
+                    insertSale.setInt(2, count);
+                    insertSale.setBigDecimal(3, amount);
+                    insertSale.setBigDecimal(4, cost);
+                    insertSale.executeUpdate();
+
+                    updateStock.setInt(1, product.getQuantity());
+                    updateStock.setInt(2, id);
+                    if (updateStock.executeUpdate() != 1) throw new SQLException("Could not update product stock.");
                 }
-                connection.commit();
+                con.commit();
                 return amount;
             } catch (SQLException | InsufficientStockException | IllegalArgumentException e) {
                 try {
-                    connection.rollback();
+                    con.rollback();
                 } catch (SQLException rollbackError) {
                     e.addSuppressed(rollbackError);
                 }
@@ -271,13 +278,13 @@ class Sale extends Transaction {
 
     static void history() throws SQLException {
         StringBuilder details = new StringBuilder();
-        try (Connection connection = DBConnection.getConnection();
-             Statement statement = connection.createStatement();
-             ResultSet rows = statement.executeQuery("SELECT * FROM sales ORDER BY sale_id DESC")) {
-            while (rows.next()) {
-                Transaction sale = new Sale(rows.getInt("sale_id"), rows.getBigDecimal("total_amount"),
-                        rows.getDate("sale_date"), rows.getInt("product_id"), rows.getInt("quantity"),
-                        rows.getBigDecimal("total_cost"));
+        try (Connection con = DBConnection.getConnection();
+             Statement st = con.createStatement();
+             ResultSet rs = st.executeQuery("SELECT * FROM sales ORDER BY sale_id DESC")) {
+            while (rs.next()) {
+                Transaction sale = new Sale(rs.getInt("sale_id"), rs.getBigDecimal("total_amount"),
+                        rs.getDate("sale_date"), rs.getInt("product_id"), rs.getInt("quantity"),
+                        rs.getBigDecimal("total_cost"));
                 details.append(sale.displayDetails()).append("\n\n");
             }
         }
@@ -305,23 +312,24 @@ class Expense extends Transaction {
         if (!BizEase.form("Add Expense", "Description", description, "Amount", amount)) return;
         String text = BizEase.requiredText(description.getText(), "Description", 200);
         BigDecimal value = BizEase.money(amount.getText(), "Expense amount", true);
-        try (Connection connection = DBConnection.getConnection();
-             PreparedStatement statement = connection.prepareStatement("INSERT INTO expenses (description, amount) VALUES (?, ?)")) {
-            statement.setString(1, text);
-            statement.setBigDecimal(2, value);
-            statement.executeUpdate();
+
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement("INSERT INTO expenses (description, amount) VALUES (?, ?)")) {
+            ps.setString(1, text);
+            ps.setBigDecimal(2, value);
+            ps.executeUpdate();
         }
         BizEase.message("Expense added.");
     }
 
     static void view() throws SQLException {
         StringBuilder details = new StringBuilder();
-        try (Connection connection = DBConnection.getConnection();
-             Statement statement = connection.createStatement();
-             ResultSet rows = statement.executeQuery("SELECT * FROM expenses ORDER BY expense_id DESC")) {
-            while (rows.next()) {
-                Transaction expense = new Expense(rows.getInt("expense_id"), rows.getBigDecimal("amount"),
-                        rows.getDate("expense_date"), rows.getString("description"));
+        try (Connection con = DBConnection.getConnection();
+             Statement st = con.createStatement();
+             ResultSet rs = st.executeQuery("SELECT * FROM expenses ORDER BY expense_id DESC")) {
+            while (rs.next()) {
+                Transaction expense = new Expense(rs.getInt("expense_id"), rs.getBigDecimal("amount"),
+                        rs.getDate("expense_date"), rs.getString("description"));
                 details.append(expense.displayDetails()).append("\n\n");
             }
         }
@@ -359,17 +367,17 @@ class Report {
                 + " (SELECT COALESCE(SUM(amount), 0) FROM expenses) AS expenses,"
                 + " COUNT(*) AS sale_count, COALESCE(SUM(total_amount), 0) AS revenue,"
                 + " COALESCE(SUM(total_cost), 0) AS cost FROM sales";
-        try (Connection connection = DBConnection.getConnection();
-             Statement statement = connection.createStatement();
-             ResultSet row = statement.executeQuery(sql)) {
-            row.next();
-            BigDecimal revenue = row.getBigDecimal("revenue").setScale(2);
-            BigDecimal cost = row.getBigDecimal("cost").setScale(2);
-            BigDecimal expenses = row.getBigDecimal("expenses").setScale(2);
+        try (Connection con = DBConnection.getConnection();
+             Statement st = con.createStatement();
+             ResultSet rs = st.executeQuery(sql)) {
+            rs.next();
+            BigDecimal revenue = rs.getBigDecimal("revenue").setScale(2);
+            BigDecimal cost = rs.getBigDecimal("cost").setScale(2);
+            BigDecimal expenses = rs.getBigDecimal("expenses").setScale(2);
             BigDecimal grossProfit = revenue.subtract(cost);
-            return "BizEase Business Summary\n\nTotal number of products: " + row.getLong("product_count")
-                    + "\nTotal available stock: " + row.getLong("stock")
-                    + "\nTotal sales transactions: " + row.getLong("sale_count")
+            return "BizEase Business Summary\n\nTotal number of products: " + rs.getLong("product_count")
+                    + "\nTotal available stock: " + rs.getLong("stock")
+                    + "\nTotal sales transactions: " + rs.getLong("sale_count")
                     + "\nTotal sales revenue: " + revenue + "\nTotal cost of goods sold: " + cost
                     + "\nGross profit: " + grossProfit + "\nTotal business expenses: " + expenses
                     + "\nEstimated net profit: " + grossProfit.subtract(expenses) + "\n";
@@ -388,8 +396,8 @@ class Report {
                 File file = new File("BusinessReport.txt");
                 try {
                     String report = summary();
-                    try (BufferedWriter writer = new BufferedWriter(new FileWriter(file))) {
-                        writer.write(report);
+                    try (FileWriter fw = new FileWriter(file)) {
+                        fw.write(report);
                     }
                     finishExport("Report saved to " + file.getAbsolutePath(), false);
                 } catch (SQLException e) {
@@ -467,19 +475,45 @@ public class BizEase {
             if (choice == null || choice.equals(BACK)) return;
             try {
                 switch (choice) {
-                    case "Add Product": products.add(); break;
-                    case "View All Products": products.view(); break;
-                    case "Update Product": products.update(); break;
-                    case "Delete Product": products.delete(); break;
-                    case "Search Product": searchProducts(); break;
-                    case "Record Sale": Sale.record(); break;
-                    case "View Sales History": Sale.history(); break;
-                    case "Add Expense": Expense.add(); break;
-                    case "View All Expenses": Expense.view(); break;
-                    case "Delete Expense": Expense.delete(); break;
-                    case "View Business Summary": showRecords("Business Summary", report.summary(), ""); break;
-                    case "View Low Stock Products": Report.lowStock(); break;
-                    case "Export Business Report": report.export(); return;
+                    case "Add Product":
+                        products.add();
+                        break;
+                    case "View All Products":
+                        products.view();
+                        break;
+                    case "Update Product":
+                        products.update();
+                        break;
+                    case "Delete Product":
+                        products.delete();
+                        break;
+                    case "Search Product":
+                        searchProducts();
+                        break;
+                    case "Record Sale":
+                        Sale.record();
+                        break;
+                    case "View Sales History":
+                        Sale.history();
+                        break;
+                    case "Add Expense":
+                        Expense.add();
+                        break;
+                    case "View All Expenses":
+                        Expense.view();
+                        break;
+                    case "Delete Expense":
+                        Expense.delete();
+                        break;
+                    case "View Business Summary":
+                        showRecords("Business Summary", report.summary(), "");
+                        break;
+                    case "View Low Stock Products":
+                        Report.lowStock();
+                        break;
+                    case "Export Business Report":
+                        report.export();
+                        return;
                 }
             } catch (IllegalArgumentException | InsufficientStockException e) {
                 error(e.getMessage());
@@ -521,10 +555,10 @@ public class BizEase {
         int answer = JOptionPane.showConfirmDialog(window, "Delete " + recordName + " #" + id + "?",
                 "Confirm", JOptionPane.YES_NO_OPTION);
         if (answer != JOptionPane.YES_OPTION) return;
-        try (Connection connection = DBConnection.getConnection();
-             PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setInt(1, id);
-            if (statement.executeUpdate() == 0) throw new IllegalArgumentException(recordName + " ID was not found.");
+        try (Connection con = DBConnection.getConnection();
+             PreparedStatement ps = con.prepareStatement(sql)) {
+            ps.setInt(1, id);
+            if (ps.executeUpdate() == 0) throw new IllegalArgumentException(recordName + " ID was not found.");
         }
         message(recordName + " deleted.");
     }
