@@ -1,0 +1,10 @@
+BizEase Business Summary
+
+Total number of products: 5
+Total available stock: 56
+Total sales transactions: 3
+Total sales revenue: 1070.00
+Total cost of goods sold: 602.00
+Gross profit: 468.00
+Total business expenses: 250.00
+Estimated net profit: 218.00

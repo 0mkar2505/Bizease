@@ -1,12 +1,16 @@
+import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.GridLayout;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.sql.*;
+import java.util.Properties;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 
@@ -18,22 +22,38 @@ interface CRUDOperations {
 }
 
 class DBConnection {
+    private static Driver localDriver;
+
     public static Connection getConnection() throws SQLException {
+        String url = "jdbc:mysql://localhost:3306/bizease_db";
+        String user = "root";
+        String password = "";
         try {
             Class.forName("com.mysql.cj.jdbc.Driver");
-            Connection con = DriverManager.getConnection(
-                    "jdbc:mysql://localhost:3306/bizease_db",
-                    "root", "");
-            return con;
         } catch (ClassNotFoundException e) {
-            throw new SQLException("Add MySQL Connector/J to the classpath.", "08001", e);
-        } catch (SQLException e) {
-            String message = "Could not connect to the database. Check XAMPP and the DBConnection settings.";
-            if (e.getErrorCode() == 1049) {
-                message = "The database is missing. Import database.sql in phpMyAdmin.";
-            }
-            throw new SQLException(message, "08001", e);
+            Properties login = new Properties();
+            login.setProperty("user", user);
+            login.setProperty("password", password);
+            return loadLocalDriver().connect(url, login);
         }
+
+        Connection con = DriverManager.getConnection(url, user, password);
+        return con;
+    }
+
+    private static synchronized Driver loadLocalDriver() throws SQLException {
+        if (localDriver == null) {
+            File jar = new File("mysql-connector-j-8.0.32.jar");
+            try {
+                URL[] jars = {jar.toURI().toURL()};
+                URLClassLoader loader = new URLClassLoader(jars);
+                localDriver = (Driver) Class.forName("com.mysql.cj.jdbc.Driver", true, loader)
+                        .getDeclaredConstructor().newInstance();
+            } catch (IOException | ReflectiveOperationException e) {
+                throw new SQLException("Keep " + jar.getName() + " in the folder where you run java BizEase.", e);
+            }
+        }
+        return localDriver;
     }
 }
 
@@ -42,7 +62,7 @@ class Product implements CRUDOperations {
     private final String name;
     private final BigDecimal costPrice;
     private final BigDecimal sellingPrice;
-    private int quantity;
+    private final int quantity;
 
     Product() {
         this(0, "", BigDecimal.ZERO, BigDecimal.ZERO, 0);
@@ -53,18 +73,13 @@ class Product implements CRUDOperations {
         this.name = name;
         this.costPrice = costPrice;
         this.sellingPrice = sellingPrice;
-        setQuantity(quantity);
+        this.quantity = quantity;
     }
 
     String getName() { return name; }
     BigDecimal getCostPrice() { return costPrice; }
     BigDecimal getSellingPrice() { return sellingPrice; }
     int getQuantity() { return quantity; }
-
-    void setQuantity(int quantity) {
-        if (quantity < 0) throw new IllegalArgumentException("Stock cannot be negative.");
-        this.quantity = quantity;
-    }
 
     @Override
     public void add() throws SQLException {
@@ -106,14 +121,7 @@ class Product implements CRUDOperations {
 
     @Override
     public void delete() throws SQLException {
-        try {
-            BizEase.deleteRecord("Product", "DELETE FROM products WHERE product_id = ?");
-        } catch (SQLException e) {
-            if (e.getErrorCode() == 1451) {
-                throw new IllegalArgumentException("This product has recorded sales and cannot be deleted.");
-            }
-            throw e;
-        }
+        BizEase.deleteRecord("Product", "DELETE FROM products WHERE product_id = ?");
     }
 
     void search(int id) throws SQLException {
@@ -177,12 +185,17 @@ class Product implements CRUDOperations {
         JTextField costField = new JTextField(costPrice.toPlainString());
         JTextField priceField = new JTextField(sellingPrice.toPlainString());
         JTextField stockField = new JTextField(String.valueOf(quantity));
+
         if (!BizEase.form(title, "Product name", nameField, "Cost price", costField,
-                "Selling price", priceField, "Stock quantity", stockField)) return null;
-        return new Product(id, BizEase.requiredText(nameField.getText(), "Product name", 100),
-                BizEase.money(costField.getText(), "Cost price", false),
-                BizEase.money(priceField.getText(), "Selling price", false),
-                BizEase.wholeNumber(stockField.getText(), "Stock quantity", 0));
+                "Selling price", priceField, "Stock quantity", stockField)) {
+            return null;
+        }
+
+        String productName = BizEase.requiredText(nameField.getText(), "Product name", 100);
+        BigDecimal cost = BizEase.money(costField.getText(), "Cost price", false);
+        BigDecimal price = BizEase.money(priceField.getText(), "Selling price", false);
+        int stock = BizEase.wholeNumber(stockField.getText(), "Stock quantity", 0);
+        return new Product(id, productName, cost, price, stock);
     }
 
     private void setFields(PreparedStatement ps) throws SQLException {
@@ -241,14 +254,19 @@ class Sale extends Transaction {
             con.setAutoCommit(false);
             try {
                 Product product = Product.find(con, id, true);
-                if (count > product.getQuantity()) throw new InsufficientStockException(product.getQuantity());
+                int stock = product.getQuantity();
+                if (count > stock) {
+                    throw new InsufficientStockException(stock);
+                }
+
+                int remainingStock = stock - count;
                 BigDecimal units = BigDecimal.valueOf(count);
                 BigDecimal amount = product.getSellingPrice().multiply(units);
                 BigDecimal cost = product.getCostPrice().multiply(units);
                 if (amount.compareTo(MAX_TOTAL) > 0 || cost.compareTo(MAX_TOTAL) > 0) {
                     throw new IllegalArgumentException("Sale total or cost is too large. Enter a smaller quantity.");
                 }
-                product.setQuantity(product.getQuantity() - count);
+
                 try (PreparedStatement insertSale = con.prepareStatement(
                              "INSERT INTO sales (product_id, quantity, total_amount, total_cost) VALUES (?, ?, ?, ?)");
                      PreparedStatement updateStock = con.prepareStatement(
@@ -259,9 +277,11 @@ class Sale extends Transaction {
                     insertSale.setBigDecimal(4, cost);
                     insertSale.executeUpdate();
 
-                    updateStock.setInt(1, product.getQuantity());
+                    updateStock.setInt(1, remainingStock);
                     updateStock.setInt(2, id);
-                    if (updateStock.executeUpdate() != 1) throw new SQLException("Could not update product stock.");
+                    if (updateStock.executeUpdate() != 1) {
+                        throw new SQLException("Could not update product stock.");
+                    }
                 }
                 con.commit();
                 return amount;
@@ -375,12 +395,13 @@ class Report {
             BigDecimal cost = rs.getBigDecimal("cost").setScale(2);
             BigDecimal expenses = rs.getBigDecimal("expenses").setScale(2);
             BigDecimal grossProfit = revenue.subtract(cost);
+            BigDecimal netProfit = grossProfit.subtract(expenses);
             return "BizEase Business Summary\n\nTotal number of products: " + rs.getLong("product_count")
                     + "\nTotal available stock: " + rs.getLong("stock")
                     + "\nTotal sales transactions: " + rs.getLong("sale_count")
                     + "\nTotal sales revenue: " + revenue + "\nTotal cost of goods sold: " + cost
                     + "\nGross profit: " + grossProfit + "\nTotal business expenses: " + expenses
-                    + "\nEstimated net profit: " + grossProfit.subtract(expenses) + "\n";
+                    + "\nEstimated net profit: " + netProfit + "\n";
         }
     }
 
@@ -438,101 +459,130 @@ public class BizEase {
     private static void showWindow() {
         window = new JFrame("BizEase");
         window.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        JPanel panel = new JPanel(new GridLayout(0, 1, 0, 6));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 20, 16, 20));
-        panel.add(new JLabel("BizEase", SwingConstants.CENTER));
-        panel.add(new JLabel("Small Business Management", SwingConstants.CENTER));
-        addMenuButton(panel, "Manage Products", "Add Product", "View All Products", "Update Product",
-                "Delete Product", "Search Product", BACK);
-        addMenuButton(panel, "Record Sales", "Record Sale", "View Sales History", BACK);
-        addMenuButton(panel, "Expenses", "Add Expense", "View All Expenses", "Delete Expense", BACK);
-        addMenuButton(panel, "Reports", "View Business Summary", "View Low Stock Products", "Export Business Report", BACK);
-        JButton exit = new JButton("Exit");
-        exit.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent event) { window.dispose(); }
-        });
-        panel.add(exit);
-        window.add(panel);
-        window.pack();
+        window.setSize(756, 420);
+        window.setMinimumSize(new Dimension(360, 420));
+        showMainMenu();
         window.setLocationRelativeTo(null);
         window.setVisible(true);
     }
 
-    private static void addMenuButton(JPanel panel, String title, String... options) {
-        JButton button = new JButton(title);
-        button.addActionListener(new ActionListener() {
-            @Override
-            public void actionPerformed(ActionEvent event) { showMenu(title, options); }
-        });
-        panel.add(button);
+    private static void showMainMenu() {
+        showMenu("BizEase", "Small Business Management", "Manage Products", "Record Sales", "Expenses", "Reports", "Exit");
     }
 
-    private static void showMenu(String title, String... options) {
-        while (true) {
-            String choice = (String) JOptionPane.showInputDialog(window, "Choose an action", title,
-                    JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
-            if (choice == null || choice.equals(BACK)) return;
-            try {
-                switch (choice) {
-                    case "Add Product":
-                        products.add();
-                        break;
-                    case "View All Products":
-                        products.view();
-                        break;
-                    case "Update Product":
-                        products.update();
-                        break;
-                    case "Delete Product":
-                        products.delete();
-                        break;
-                    case "Search Product":
-                        searchProducts();
-                        break;
-                    case "Record Sale":
-                        Sale.record();
-                        break;
-                    case "View Sales History":
-                        Sale.history();
-                        break;
-                    case "Add Expense":
-                        Expense.add();
-                        break;
-                    case "View All Expenses":
-                        Expense.view();
-                        break;
-                    case "Delete Expense":
-                        Expense.delete();
-                        break;
-                    case "View Business Summary":
-                        showRecords("Business Summary", report.summary(), "");
-                        break;
-                    case "View Low Stock Products":
-                        Report.lowStock();
-                        break;
-                    case "Export Business Report":
-                        report.export();
-                        return;
-                }
-            } catch (IllegalArgumentException | InsufficientStockException e) {
-                error(e.getMessage());
-            } catch (SQLException e) {
-                error(databaseError(e));
-            }
+    private static void showMenu(String title, String subtitle, String... options) {
+        JPanel panel = new JPanel(new BorderLayout(0, 12));
+        panel.setBackground(new Color(242, 242, 242));
+        panel.setBorder(BorderFactory.createEmptyBorder(16, 10, 8, 10));
+
+        JPanel header = new JPanel(new GridLayout(0, 1, 0, 4));
+        header.setOpaque(false);
+        JLabel heading = new JLabel(title, SwingConstants.CENTER);
+        heading.setFont(heading.getFont().deriveFont(Font.BOLD, 23f));
+        header.add(heading);
+        if (subtitle != null) {
+            JLabel description = new JLabel(subtitle, SwingConstants.CENTER);
+            description.setFont(description.getFont().deriveFont(Font.PLAIN, 13f));
+            header.add(description);
         }
+        panel.add(header, BorderLayout.NORTH);
+
+        JPanel buttons = new JPanel(new GridLayout(0, 1, 0, 10));
+        buttons.setOpaque(false);
+        for (String option : options) {
+            JButton button = new JButton(option);
+            button.setFont(button.getFont().deriveFont(Font.PLAIN, 15f));
+            button.setPreferredSize(new Dimension(0, 44));
+            button.setBackground(new Color(227, 227, 227));
+            button.setBorder(BorderFactory.createLineBorder(new Color(170, 170, 170)));
+            button.addActionListener(event -> chooseAction(option));
+            buttons.add(button);
+        }
+        JPanel menu = new JPanel(new BorderLayout());
+        menu.setOpaque(false);
+        menu.add(buttons, BorderLayout.NORTH);
+        panel.add(menu, BorderLayout.CENTER);
+
+        window.setContentPane(panel);
+        window.revalidate();
+        window.repaint();
     }
 
-    private static void searchProducts() throws SQLException {
-        String[] modes = {"Product ID", "Product Name"};
-        int mode = JOptionPane.showOptionDialog(window, "Search by", "Search Product", JOptionPane.DEFAULT_OPTION,
-                JOptionPane.QUESTION_MESSAGE, null, modes, modes[0]);
-        if (mode == 0) {
-            Integer id = askId("Product ID");
-            if (id != null) products.search(id);
-        } else if (mode == 1) {
-            String name = ask("Enter all or part of the product name:");
-            if (name != null) products.search(requiredText(name, "Search text", 100));
+    private static void chooseAction(String choice) {
+        try {
+            switch (choice) {
+                case "Manage Products":
+                case "Back to Manage Products":
+                    showMenu("Manage Products", null, "Add Product", "View All Products", "Update Product",
+                            "Delete Product", "Search Product", BACK);
+                    break;
+                case "Record Sales":
+                    showMenu(choice, null, "Record Sale", "View Sales History", BACK);
+                    break;
+                case "Expenses":
+                    showMenu(choice, null, "Add Expense", "View All Expenses", "Delete Expense", BACK);
+                    break;
+                case "Reports":
+                    showMenu(choice, null, "View Business Summary", "View Low Stock Products", "Export Business Report", BACK);
+                    break;
+                case BACK:
+                    showMainMenu();
+                    break;
+                case "Exit":
+                    window.dispose();
+                    break;
+                case "Add Product":
+                    products.add();
+                    break;
+                case "View All Products":
+                    products.view();
+                    break;
+                case "Update Product":
+                    products.update();
+                    break;
+                case "Delete Product":
+                    products.delete();
+                    break;
+                case "Search Product":
+                    showMenu(choice, null, "Search by ID", "Search by Name", "Back to Manage Products");
+                    break;
+                case "Search by ID":
+                    Integer id = askId("Product ID");
+                    if (id != null) products.search(id);
+                    break;
+                case "Search by Name":
+                    String name = ask("Enter all or part of the product name:");
+                    if (name != null) products.search(requiredText(name, "Search text", 100));
+                    break;
+                case "Record Sale":
+                    Sale.record();
+                    break;
+                case "View Sales History":
+                    Sale.history();
+                    break;
+                case "Add Expense":
+                    Expense.add();
+                    break;
+                case "View All Expenses":
+                    Expense.view();
+                    break;
+                case "Delete Expense":
+                    Expense.delete();
+                    break;
+                case "View Business Summary":
+                    showRecords("Business Summary", report.summary(), "");
+                    break;
+                case "View Low Stock Products":
+                    Report.lowStock();
+                    break;
+                case "Export Business Report":
+                    report.export();
+                    break;
+            }
+        } catch (IllegalArgumentException | InsufficientStockException e) {
+            error(e.getMessage());
+        } catch (SQLException e) {
+            error(databaseError(e));
         }
     }
 
@@ -615,8 +665,9 @@ public class BizEase {
     static void error(String text) { JOptionPane.showMessageDialog(window, text, "BizEase", JOptionPane.ERROR_MESSAGE); }
 
     static String databaseError(SQLException e) {
-        if ("08001".equals(e.getSQLState())) return e.getMessage();
-        if (e.getErrorCode() == 1146) return "A database table is missing. Import database.sql in phpMyAdmin.";
-        return "The database operation failed. Check the database and try again.";
+        if (e.getErrorCode() == 1451) {
+            return "This product has recorded sales and cannot be deleted.";
+        }
+        return e.getMessage();
     }
 }
