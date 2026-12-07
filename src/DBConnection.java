@@ -8,9 +8,9 @@ import java.sql.Driver;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Properties;
+import java.util.jar.JarFile;
 
 class DBConnection {
-    private static final String CONNECTOR_PATH = "lib/mysql-connector-j-8.0.32.jar";
     private static Driver localDriver;
 
     public static Connection getConnection() throws SQLException {
@@ -33,21 +33,33 @@ class DBConnection {
     private static synchronized Driver loadLocalDriver() throws SQLException {
         if (localDriver == null) {
             try {
-                File jar = new File(CONNECTOR_PATH);
-                if (!jar.isFile()) {
-                    // The compiled classes are in out, next to the lib folder.
-                    URL classLocation = DBConnection.class.getProtectionDomain().getCodeSource().getLocation();
-                    File classesFolder = new File(classLocation.toURI());
-                    jar = new File(classesFolder.getParentFile(), CONNECTOR_PATH);
-                }
+                File jar = findConnectorJar();
                 URL[] jars = {jar.toURI().toURL()};
                 URLClassLoader loader = new URLClassLoader(jars);
                 localDriver = (Driver) Class.forName("com.mysql.cj.jdbc.Driver", true, loader)
                         .getDeclaredConstructor().newInstance();
             } catch (IOException | ReflectiveOperationException | URISyntaxException e) {
-                throw new SQLException("Could not load MySQL Connector/J. Keep " + CONNECTOR_PATH + " in the BizEase project.", e);
+                throw new SQLException("Could not load MySQL Connector/J. Place the connector jar in src.", e);
             }
         }
         return localDriver;
+    }
+
+    private static File findConnectorJar() throws IOException, URISyntaxException, SQLException {
+        URL classLocation = DBConnection.class.getProtectionDomain().getCodeSource().getLocation();
+        File classesFolder = new File(classLocation.toURI());
+        File projectFolder = classesFolder.getParentFile();
+        File[] folders = {new File("src"), new File(projectFolder, "src"), new File(projectFolder, "lib")};
+
+        for (File folder : folders) {
+            File[] jars = folder.listFiles((dir, name) -> name.endsWith(".jar"));
+            if (jars == null) continue;
+            for (File jar : jars) {
+                try (JarFile archive = new JarFile(jar)) {
+                    if (archive.getJarEntry("com/mysql/cj/jdbc/Driver.class") != null) return jar;
+                }
+            }
+        }
+        throw new SQLException("MySQL Connector/J was not found. Place the connector jar in src.");
     }
 }

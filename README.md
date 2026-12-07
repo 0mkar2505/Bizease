@@ -17,8 +17,7 @@ BizEase is a Core Java desktop project for keeping track of products, sales, and
 
 ## Project folders
 
-- `src/` contains the Java source files.
-- `lib/` contains `mysql-connector-j-8.0.32.jar`.
+- `src/` contains the Java source files and the MySQL Connector/J jar.
 - `out/` is created when you compile and holds the compiled classes.
 
 ## Run on Windows
@@ -28,12 +27,11 @@ BizEase is a Core Java desktop project for keeping track of products, sales, and
 
    ```powershell
    javac -d out src\*.java
-   $env:CLASSPATH = '.\out;.\lib\mysql-connector-j-8.0.32.jar'
+   Push-Location .\out
    java BizEase
+   Pop-Location
    ```
 
-   Set the classpath again when you open a new PowerShell window. Keep the Connector/J jar in `lib/`. If your IDE asks for a source folder, select `src`. The Java files use the default package.
-
-After compiling, you can also open a fresh PowerShell in `out/` and run `java BizEase`. The app finds the jar in `lib/` and saves exported reports in the folder you run it from.
+   If your IDE asks for a source folder, select `src`. The Java files use the default package. Exported reports appear in the folder you run BizEase from, which is `out/` with these commands.
 
 The default database settings are `localhost:3306`, database `bizease_db`, and user `root` with a blank password. Edit `src/DBConnection.java` if your local settings differ.
