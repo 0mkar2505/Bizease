@@ -1,0 +1,10 @@
+{
+    "java.project.sourcePaths": ["src"],
+    "java.project.outputPath": "out",
+    "java.project.referencedLibraries": ["src/*.jar"],
+    "code-runner.runInTerminal": false,
+    "code-runner.ignoreSelection": true,
+    "code-runner.executorMap": {
+        "java": "cd /d \"$workspaceRoot\" && javac -d out src\\*.java && cd out && java -cp . BizEase"
+    }
+}

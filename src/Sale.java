@@ -98,4 +98,30 @@ class Sale extends Transaction {
         return "Sale #" + getId() + " | " + getDate() + " | Product #" + productId + " | Quantity: " + quantity
                 + "\nTotal: " + getAmount() + " | Cost: " + totalCost + " | Gross profit: " + getAmount().subtract(totalCost);
     }
+
+    static class InsufficientStockException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        InsufficientStockException(int available) {
+            super("Insufficient stock. Available quantity: " + available + ".");
+        }
+    }
+}
+
+abstract class Transaction {
+    private final int id;
+    private final BigDecimal amount;
+    private final Date date;
+
+    Transaction(int id, BigDecimal amount, Date date) {
+        this.id = id;
+        this.amount = amount;
+        this.date = date;
+    }
+
+    int getId() { return id; }
+    BigDecimal getAmount() { return amount; }
+    Date getDate() { return date; }
+
+    public abstract String displayDetails();
 }

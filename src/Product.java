@@ -157,3 +157,10 @@ class Product implements CRUDOperations {
         ps.setInt(4, quantity);
     }
 }
+
+interface CRUDOperations {
+    void add() throws SQLException;
+    void view() throws SQLException;
+    void update() throws SQLException;
+    void delete() throws SQLException;
+}

@@ -19,7 +19,7 @@ The Reports menu reads the saved records to show low stock, revenue, expenses, a
 ## Java features
 
 - Encapsulation with private fields and getters in `Product`.
-- Interfaces with `CRUDOperations`, which `Product` implements.
+- Interfaces with `CRUDOperations`, implemented by `Product`.
 - Abstraction, inheritance, and polymorphism with `Transaction`, `Sale`, and `Expense`. Each subclass has its own `displayDetails()` method.
 - Method overloading for product searches by ID or name.
 - Exception handling for invalid input, low stock during a sale, and database errors. Try-with-resources closes JDBC resources.
@@ -38,4 +38,9 @@ The Reports menu reads the saved records to show low stock, revenue, expenses, a
 ## Project folders
 
 - `src/` contains the Java source files and the MySQL Connector/J jar.
+  - `BizEase.java` handles the main window, menus, and reports.
+  - `Product.java` handles product management.
+  - `Sale.java` handles sales and stock updates.
+  - `Expense.java` handles expenses.
+  - `DBConnection.java` connects to the database.
 - `out/` is created when you compile and holds the compiled classes.
