@@ -1,12 +1,24 @@
 # BizEase
 
-BizEase is a Core Java desktop project for keeping track of products, sales, and expenses in a small business.
+BizEase is a Java desktop app for tracking stock, sales, and expenses in a small business.
 
 ## Technologies
 
 - Java and Swing for the desktop interface
 - JDBC and MySQL Connector/J for database access
 - MariaDB and phpMyAdmin through XAMPP
+
+## Java features
+
+- Encapsulation with private fields and getters in `Product`.
+- Interfaces with `CRUDOperations`, which `Product` implements.
+- Abstraction, inheritance, and polymorphism with `Transaction`, `Sale`, and `Expense`. Each subclass has its own `displayDetails()` method.
+- Method overloading for product searches by ID or name.
+- Exception handling for invalid input, low stock during a sale, and database errors. Try-with-resources closes JDBC resources.
+- Swing and button event listeners for the interface.
+- JDBC prepared statements and a transaction to save each sale and update stock together.
+- A background thread and `FileWriter` for report export.
+- `BigDecimal` for money calculations.
 
 ## Features
 
