@@ -1,12 +1,32 @@
 # BizEase
 
-BizEase is a Core Java desktop project for keeping track of products, sales, and expenses in a small business.
+BizEase is a Java desktop app for tracking stock, sales, and expenses in a small business.
 
-## Technologies
+## Tech Stack
 
 - Java and Swing for the desktop interface
 - JDBC and MySQL Connector/J for database access
 - MariaDB and phpMyAdmin through XAMPP
+
+## How It Works
+
+The Swing menu opens forms for products, sales, and expenses. BizEase checks the input and uses JDBC to read or save information in the `bizease_db` database.
+
+When a sale is recorded, BizEase checks the available stock and saves the sale and the stock update in one database transaction. It keeps the cost and selling amounts from the time of the sale so later price changes do not affect past sales.
+
+The Reports menu reads the saved records to show low stock, revenue, expenses, and estimated profit. Users can also export the business summary to `BusinessReport.txt`.
+
+## Java features
+
+- Encapsulation with private fields and getters in `Product`.
+- Interfaces with `CRUDOperations`, which `Product` implements.
+- Abstraction, inheritance, and polymorphism with `Transaction`, `Sale`, and `Expense`. Each subclass has its own `displayDetails()` method.
+- Method overloading for product searches by ID or name.
+- Exception handling for invalid input, low stock during a sale, and database errors. Try-with-resources closes JDBC resources.
+- Swing and button event listeners for the interface.
+- JDBC prepared statements and a transaction to save each sale and update stock together.
+- A background thread and `FileWriter` for report export.
+- `BigDecimal` for money calculations.
 
 ## Features
 
@@ -19,19 +39,3 @@ BizEase is a Core Java desktop project for keeping track of products, sales, and
 
 - `src/` contains the Java source files and the MySQL Connector/J jar.
 - `out/` is created when you compile and holds the compiled classes.
-
-## Run on Windows
-
-1. Start **MySQL** in XAMPP. BizEase uses the existing `products`, `sales`, and `expenses` tables in `bizease_db`.
-2. Open PowerShell in the BizEase project folder and run the following commands.
-
-   ```powershell
-   javac -d out src\*.java
-   Push-Location .\out
-   java BizEase
-   Pop-Location
-   ```
-
-   If your IDE asks for a source folder, select `src`. The Java files use the default package. Exported reports appear in the folder you run BizEase from, which is `out/` with these commands.
-
-The default database settings are `localhost:3306`, database `bizease_db`, and user `root` with a blank password. Edit `src/DBConnection.java` if your local settings differ.
